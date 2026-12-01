@@ -26,6 +26,7 @@ const ui = {
 };
 let pollTimer = null;
 let detailTimer = null;
+let standTimer = null;
 
 // ---------------- Utilidades ----------------
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -76,9 +77,13 @@ function sportMatch(m, s) {
 
 // ---------------- Navegação ----------------
 document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
-$('#btn-refresh').addEventListener('click', () => refresh(true));
+$('#btn-refresh').addEventListener('click', () => {
+  if (ui.tab === 'tabelas') { const btn = $('#btn-refresh'); btn.classList.add('spin'); loadStandings().finally(() => btn.classList.remove('spin')); }
+  else refresh(true);
+});
 
 function setTab(tab) {
+  clearTimeout(standTimer);
   ui.tab = tab;
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   window.scrollTo(0, 0);
@@ -381,9 +386,11 @@ function paneHTML() {
       const sub = d.tsub || 'ko';
       const seg = `<div class="tabs" style="margin:0 0 12px"><button data-tsub="ko" class="${sub === 'ko' ? 'active' : ''}">Mata-mata</button><button data-tsub="class" class="${sub === 'class' ? 'active' : ''}">Classificação</button></div>`;
       if (sub === 'ko') return seg + '<div id="ko-box"><div class="skeleton"></div></div>';
-      return seg + (d.table ? (d.table.length ? standingsHTML(d.table, [m.home.id, m.away.id], m.league) : '<div class="empty"><b>Sem fase de pontos</b></div>') : '<div class="skeleton"></div>');
+      const liveOpt = m.state === 'in' ? { liveMatches: [m], projectLive: true } : {};
+      return seg + (d.table ? (d.table.length ? standingsHTML(d.table, [m.home.id, m.away.id], m.league, liveOpt) : '<div class="empty"><b>Sem fase de pontos</b></div>') : '<div class="skeleton"></div>');
     }
-    return d.table ? standingsHTML(d.table, [m.home.id, m.away.id], m.league) : '<div class="skeleton"></div>';
+    const liveOpt = m.state === 'in' ? { liveMatches: [m], projectLive: true } : {};
+    return d.table ? standingsHTML(d.table, [m.home.id, m.away.id], m.league, liveOpt) : '<div class="skeleton"></div>';
   }
   return '';
 }
@@ -731,10 +738,39 @@ async function loadStandings() {
       return;
     }
     if (mode === 'class') {
-      const t = await api.espnStandings(lg);
+      clearTimeout(standTimer);
+      const [t, todayMatches] = await Promise.all([
+        api.espnStandings(lg),
+        api.espnDay(lg, new Date()).catch(() => []),
+      ]);
       if (ui.tab !== 'tabelas') return;
       const favIds = Object.values(store.favs).filter((f) => f.src === 'espn').map((f) => f.teamId);
-      el.innerHTML = t.length ? standingsHTML(t, favIds, lg) : '<div class="empty"><b>Tabela indisponível</b>Competições de mata-mata não têm tabela de pontos.</div>';
+      const live = todayMatches.filter((m) => m.state === 'in');
+      ui.standIndex = new Map(todayMatches.map((m) => [m.uid, m]));
+      if (ui.liveStand === undefined) ui.liveStand = true;
+      const drawClass = () => {
+        const useLive = live.length > 0 && ui.liveStand;
+        const topBar = liveStandingsStripHTML(todayMatches, live, useLive);
+        const tbl = t.length
+          ? standingsHTML(t, favIds, lg, { liveMatches: live, projectLive: useLive })
+          : '<div class="empty"><b>Tabela indisponível</b>Competições de mata-mata não têm tabela de pontos.</div>';
+        el.innerHTML = topBar + tbl;
+        el.querySelectorAll('[data-lsmode]').forEach((b) => b.onclick = () => {
+          ui.liveStand = b.dataset.lsmode === 'live';
+          drawClass();
+        });
+        el.querySelectorAll('[data-lsuid]').forEach((b) => b.onclick = (e) => {
+          e.stopPropagation();
+          const m = ui.standIndex?.get(b.dataset.lsuid);
+          if (m) openDetail(m);
+        });
+        bindMatchLinks(el);
+      };
+      drawClass();
+      if (live.length > 0) {
+        standTimer = setTimeout(() => { if (ui.tab === 'tabelas' && document.visibilityState === 'visible') loadStandings(); }, 30_000);
+      }
+      return;
     } else {
       const cats = await api.leaders(lg);
       if (ui.tab !== 'tabelas') return;
@@ -850,18 +886,136 @@ function leadersHTML(cats, lg) {
   return `<div style="padding:0 10px">${chips}</div><div class="card">${rows}</div>`;
 }
 
-function standingsHTML(groups, hlIds = [], lg) {
+function liveStandingsStripHTML(todayMatches, live, useLive) {
+  if (!todayMatches?.length) return '';
+  const shown = live.length ? live : todayMatches;
+  const title = live.length
+    ? `<span class="dot-live"></span>Ao vivo agora (${live.length})`
+    : `Jogos de hoje (${todayMatches.length})`;
+  const modeToggle = live.length
+    ? `<div class="ls-toggle">
+        <button data-lsmode="live" class="${useLive ? 'active' : ''}">● Tempo real</button>
+        <button data-lsmode="official" class="${!useLive ? 'active' : ''}">Oficial</button>
+      </div>`
+    : '';
+  const cards = shown.map((m) => {
+    const isLive = m.state === 'in';
+    const hs = m.home.score ?? '–';
+    const as = m.away.score ?? '–';
+    const meta = isLive ? `<span class="ls-clock">${esc(m.statusText || 'Ao vivo')}</span>` : (m.state === 'post' ? '<span>Fim</span>' : `<span>${esc(fmtTime(m.start))}</span>`);
+    return `<button class="ls-card ${isLive ? 'is-live' : ''}" data-lsuid="${esc(m.uid)}">
+      <div class="ls-top">${meta}</div>
+      <div class="ls-row">${logoImg(m.home.logo, m.home.short, 'mini')}<span>${esc(m.home.short)}</span><b>${esc(hs)}</b></div>
+      <div class="ls-row">${logoImg(m.away.logo, m.away.short, 'mini')}<span>${esc(m.away.short)}</span><b>${esc(as)}</b></div>
+    </button>`;
+  }).join('');
+  return `<div class="ls-wrap">
+    <div class="ls-head"><div class="ls-title">${title}</div>${modeToggle}</div>
+    <div class="ls-strip">${cards}</div>
+  </div>`;
+}
+
+function applyLiveStandings(groups, liveMatches, sport, projectLive) {
+  const liveByTeam = new Map();
+  (liveMatches || []).forEach((m) => {
+    if (m.state !== 'in') return;
+    const hs = Number(m.home.score ?? 0);
+    const as = Number(m.away.score ?? 0);
+    const clock = m.statusText || 'Ao vivo';
+    liveByTeam.set(m.home.id, { match: m, my: hs, opp: as, outcome: hs > as ? 'w' : hs < as ? 'l' : 'd', clock });
+    liveByTeam.set(m.away.id, { match: m, my: as, opp: hs, outcome: as > hs ? 'w' : as < hs ? 'l' : 'd', clock });
+  });
+  if (!projectLive || !liveByTeam.size) return { groups, liveByTeam };
+
+  const num = (v) => { const n = parseFloat(String(v ?? '').replace('+', '')); return Number.isFinite(n) ? n : 0; };
+  const fmtSigned = (n) => (n > 0 ? `+${n}` : String(n));
+  const fmtPct = (v) => v.toFixed(3).replace(/^0/, '');
+
+  const projected = groups.map((g) => {
+    const rows = g.rows.map((r, idx) => {
+      const baseRank = idx + 1;
+      const lv = liveByTeam.get(r.id);
+      if (!lv) return { ...r, s: { ...r.s }, _baseRank: baseRank, _delta: 0 };
+      const s = { ...r.s };
+      if (sport === 'soccer') {
+        const gp = num(s.gamesPlayed) + 1;
+        const w = num(s.wins) + (lv.outcome === 'w' ? 1 : 0);
+        const t = num(s.ties) + (lv.outcome === 'd' ? 1 : 0);
+        const l = num(s.losses) + (lv.outcome === 'l' ? 1 : 0);
+        const gd = num(s.pointDifferential) + (lv.my - lv.opp);
+        const pts = num(s.points) + (lv.outcome === 'w' ? 3 : lv.outcome === 'd' ? 1 : 0);
+        s.gamesPlayed = String(gp);
+        s.wins = String(w);
+        s.ties = String(t);
+        s.losses = String(l);
+        s.pointDifferential = fmtSigned(gd);
+        s.points = String(pts);
+      } else if (sport === 'basketball') {
+        if (lv.outcome !== 'd') {
+          const w = num(s.wins) + (lv.outcome === 'w' ? 1 : 0);
+          const l = num(s.losses) + (lv.outcome === 'l' ? 1 : 0);
+          s.wins = String(w);
+          s.losses = String(l);
+          if (w + l > 0) s.winPercent = fmtPct(w / (w + l));
+        }
+      } else {
+        const w = num(s.wins) + (lv.outcome === 'w' ? 1 : 0);
+        const l = num(s.losses) + (lv.outcome === 'l' ? 1 : 0);
+        const t = num(s.ties) + (lv.outcome === 'd' ? 1 : 0);
+        const gd = num(s.pointDifferential) + (lv.my - lv.opp);
+        s.wins = String(w);
+        s.losses = String(l);
+        s.ties = String(t);
+        s.pointDifferential = fmtSigned(gd);
+        if (w + l + t > 0) s.winPercent = fmtPct((w + 0.5 * t) / (w + l + t));
+      }
+      return { ...r, s, _baseRank: baseRank, _delta: 0 };
+    });
+
+    rows.sort((a, b) => {
+      if (sport === 'soccer') {
+        return (num(b.s.points) - num(a.s.points))
+          || (num(b.s.wins) - num(a.s.wins))
+          || (num(b.s.pointDifferential) - num(a.s.pointDifferential))
+          || (a._baseRank - b._baseRank);
+      }
+      return (num(b.s.winPercent) - num(a.s.winPercent))
+        || (num(b.s.wins) - num(a.s.wins))
+        || (num(b.s.pointDifferential) - num(a.s.pointDifferential))
+        || (a._baseRank - b._baseRank);
+    });
+
+    rows.forEach((r, idx) => {
+      const newRank = idx + 1;
+      r._delta = r._baseRank - newRank;
+      r.s.rank = String(newRank);
+      if (r.s.playoffSeed != null) r.s.playoffSeed = String(newRank);
+    });
+    return { ...g, rows };
+  });
+
+  return { groups: projected, liveByTeam };
+}
+
+function standingsHTML(groups, hlIds = [], lg, opts = {}) {
   const sport = lg?.sport || ui.detail?.match.sport || 'soccer';
+  const { groups: viewGroups, liveByTeam } = applyLiveStandings(groups, opts.liveMatches || [], sport, !!opts.projectLive);
   const cols = sport === 'soccer'
     ? [['gamesPlayed', 'J'], ['wins', 'V'], ['ties', 'E'], ['losses', 'D'], ['pointDifferential', 'SG'], ['points', 'P', 'pts']]
     : sport === 'basketball'
       ? [['wins', 'V'], ['losses', 'D'], ['winPercent', '%'], ['gamesBehind', 'GB'], ['streak', 'Seq']]
       : [['wins', 'V'], ['losses', 'D'], ['ties', 'E'], ['winPercent', '%'], ['pointDifferential', 'Saldo']];
-  return groups.map((g) => `<div class="card">${g.name && groups.length > 1 ? `<div class="group-h">${esc(g.name)}</div>` : ''}<div class="table-scroll"><table class="standings">
+  return viewGroups.map((g) => `<div class="card">${g.name && viewGroups.length > 1 ? `<div class="group-h">${esc(g.name)}</div>` : ''}<div class="table-scroll"><table class="standings">
     <tr><th>#</th><th>Time</th>${cols.map((c) => `<th>${c[1]}</th>`).join('')}</tr>
-    ${g.rows.map((r, i) => `<tr class="${hlIds.includes(r.id) ? 'hl' : ''}"><td class="pos">${r.note ? `<span class="bar" style="background:${esc(r.note)}"></span>` : ''}${esc(r.s.rank || r.s.playoffSeed || i + 1)}</td>
-      <td class="team"><div data-team="${esc((lg || ui.detail?.match.league)?.key)}|${esc(r.id)}" data-name="${esc(r.name)}" data-logo="${esc(r.logo)}" style="cursor:pointer">${logoImg(r.logo, r.short)}<span>${esc(r.name)}</span></div></td>
-      ${cols.map((c) => `<td class="${c[2] || ''}">${esc(r.s[c[0]] ?? '-')}</td>`).join('')}</tr>`).join('')}
+    ${g.rows.map((r, i) => {
+      const lv = liveByTeam.get(r.id);
+      const d = r._delta || 0;
+      const deltaTag = d > 0 ? `<span class="pos-up">▲${d}</span>` : d < 0 ? `<span class="pos-dn">▼${Math.abs(d)}</span>` : '';
+      const livePill = lv ? `<button class="ls-pill ls-${lv.outcome}" data-lsuid="${esc(lv.match.uid)}" title="${esc(lv.clock)}">${lv.my}-${lv.opp}</button>` : '';
+      return `<tr class="${hlIds.includes(r.id) ? 'hl' : ''} ${lv ? 'live-row' : ''}"><td class="pos">${r.note ? `<span class="bar" style="background:${esc(r.note)}"></span>` : ''}${esc(r.s.rank || r.s.playoffSeed || i + 1)}${deltaTag}</td>
+      <td class="team"><div data-team="${esc((lg || ui.detail?.match.league)?.key)}|${esc(r.id)}" data-name="${esc(r.name)}" data-logo="${esc(r.logo)}" style="cursor:pointer">${logoImg(r.logo, r.short)}<span>${esc(r.name)}</span>${livePill}</div></td>
+      ${cols.map((c) => `<td class="${c[2] || ''}">${esc(r.s[c[0]] ?? '-')}</td>`).join('')}</tr>`;
+    }).join('')}
   </table></div></div>`).join('');
 }
 
