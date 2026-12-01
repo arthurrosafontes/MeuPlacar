@@ -17,10 +17,6 @@ export const LEAGUES = [
   { key: 'fra.1', name: 'Ligue 1', short: 'Ligue 1', sport: 'soccer', src: 'espn', path: 'soccer/fra.1', flag: '🇫🇷', on: true },
   { key: 'por.1', name: 'Liga Portugal', short: 'Liga Portugal', sport: 'soccer', src: 'espn', path: 'soccer/por.1', flag: '🇵🇹', on: true },
   { key: 'uefa.champions', name: 'Champions League', short: 'Champions', sport: 'soccer', src: 'espn', path: 'soccer/uefa.champions', flag: '🇪🇺', cup: true, on: false },
-  // Kings League
-  { key: 'kl.bra', name: 'Kings League / Cup Brasil', short: 'Kings Brasil', sport: 'kings', src: 'kl', klComp: 17, cup: true, flag: '👑', on: true },
-  { key: 'kl.kwc', name: 'Kings World Cup Clubs', short: 'Kings World Cup', sport: 'kings', src: 'kl', klComp: 8, cup: true, flag: '🏆', on: true },
-  { key: 'kl.kwcn', name: 'Kings World Cup Nations', short: 'KWC Nations', sport: 'kings', src: 'kl', klComp: 18, cup: true, flag: '🌍', on: true },
   // EUA
   { key: 'nba', name: 'NBA', short: 'NBA', sport: 'basketball', src: 'espn', path: 'basketball/nba', flag: '🏀', on: true },
   { key: 'nfl', name: 'NFL', short: 'NFL', sport: 'football', src: 'espn', path: 'football/nfl', flag: '🏈', on: true },
@@ -33,7 +29,6 @@ export const SPORTS = [
   { key: 'all', label: 'Todos' },
   { key: 'fav', label: '★ Favoritos' },
   { key: 'soccer', label: 'Futebol' },
-  { key: 'kings', label: '👑 Kings League' },
   { key: 'nba', label: 'NBA' },
   { key: 'nfl', label: 'NFL' },
   { key: 'cs2', label: 'CS2' },

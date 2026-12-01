@@ -100,7 +100,7 @@ async function leagueEvents(league) {
 
 export async function espnDay(league, day) {
   const isNear = Math.abs(startOfDay(new Date()) - startOfDay(day)) <= 86400e3;
-  if (league.src === 'espn' && isNear && directOK !== false) {
+  if (isNear && directOK !== false) {
     try {
       let evs;
       if (!singleDay.has(league.key)) {
@@ -119,7 +119,7 @@ export async function espnDay(league, day) {
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 
 export async function espnSummary(league, id) {
-  if (league.src === 'espn' && directOK !== false) {
+  if (directOK !== false) {
     try { return await direct(`/apis/site/v2/sports/${league.path}/summary?event=${id}`); } catch {}
   }
   try { return await getData(`summary/${league.key}/${id}.json`); }
@@ -138,7 +138,7 @@ function parseStandings(groups) {
 }
 
 export async function espnStandings(league) {
-  if (league.src === 'espn' && directOK === true) {
+  if (directOK === true) {
     try {
       const d = await direct(`/apis/v2/sports/${league.path}/standings`);
       const groups = [];
@@ -231,14 +231,14 @@ export async function psSearchTeams(league, q) {
 export async function favoritesUpcoming(favs) {
   const keys = [...new Set(favs.map((f) => f.leagueKey))];
   // Times de futebol jogam várias competições: procura em todas as ligas do mesmo esporte.
-  const sportsOfFav = new Set(favs.map((f) => (f.src !== 'ps' ? leagueByKey(f.leagueKey)?.sport : 'ps:' + f.leagueKey)));
-  const leagues = LEAGUES.filter((l) => (l.src !== 'ps' ? sportsOfFav.has(l.sport) : sportsOfFav.has('ps:' + l.key)) || keys.includes(l.key));
-  const ids = new Set(favs.map((f) => `${f.src !== 'ps' ? leagueByKey(f.leagueKey)?.sport : leagueByKey(f.leagueKey)?.game}:${f.teamId}`));
-  const res = await Promise.allSettled(leagues.map((l) => (l.src !== 'ps' ? leagueEvents(l) : psAll(l))));
+  const sportsOfFav = new Set(favs.map((f) => (f.src === 'espn' ? leagueByKey(f.leagueKey)?.sport : 'ps:' + f.leagueKey)));
+  const leagues = LEAGUES.filter((l) => (l.src === 'espn' ? sportsOfFav.has(l.sport) : sportsOfFav.has('ps:' + l.key)) || keys.includes(l.key));
+  const ids = new Set(favs.map((f) => `${f.src === 'espn' ? leagueByKey(f.leagueKey)?.sport : leagueByKey(f.leagueKey)?.game}:${f.teamId}`));
+  const res = await Promise.allSettled(leagues.map((l) => (l.src === 'espn' ? leagueEvents(l) : psAll(l))));
   const now = Date.now();
   const out = [];
   res.forEach((r) => r.status === 'fulfilled' && r.value.forEach((m) => {
-    const sk = m.src !== 'ps' ? m.sport : m.league.game;
+    const sk = m.src === 'espn' ? m.sport : m.league.game;
     if (!ids.has(`${sk}:${m.home.id}`) && !ids.has(`${sk}:${m.away.id}`)) return;
     if (m.state === 'in' || (m.state === 'pre' && +m.start > now - 3 * 3600e3)) out.push(m);
   }));
@@ -249,7 +249,7 @@ const leagueByKey = (k) => LEAGUES.find((l) => l.key === k);
 // ---------- Geral ----------
 export async function loadDay(day, enabledKeys, tiers) {
   const leagues = LEAGUES.filter((l) => enabledKeys.includes(l.key));
-  const results = await Promise.allSettled(leagues.map((l) => (l.src !== 'ps' ? espnDay(l, day) : psDay(l, day, tiers))));
+  const results = await Promise.allSettled(leagues.map((l) => (l.src === 'espn' ? espnDay(l, day) : psDay(l, day, tiers))));
   const matches = [];
   const errors = [];
   results.forEach((r, i) => (r.status === 'fulfilled' ? matches.push(...r.value) : errors.push({ league: leagues[i], error: String(r.reason) })));
@@ -266,7 +266,7 @@ export async function teamPage(league, teamId) {
   const sport = league.sport;
   let d = null;
   try { d = await getData(`team/${sport}/${teamId}.json`); } catch {}
-  if (!d && league.src === 'espn' && directOK !== false) {
+  if (!d && directOK !== false) {
     try {
       const base = `/apis/site/v2/sports/${league.path}/teams/${teamId}`;
       const [ro, sc] = await Promise.all([direct(`${base}/roster`).catch(() => ({})), direct(`${base}/schedule`)]);

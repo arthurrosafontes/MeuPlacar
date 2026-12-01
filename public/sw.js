@@ -1,5 +1,5 @@
 // Service worker: app abre offline; dados = rede primeiro, cache como reserva; escudos em cache.
-const VERSION = 'meuplacar-v8';
+const VERSION = 'meuplacar-v9';
 const BASE = new URL('./', self.location).pathname; // ex.: /meuplacar/
 const SHELL = ['', 'index.html', 'styles.css', 'app.js', 'api.js', 'config.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
 
