@@ -1,4 +1,4 @@
-import { LEAGUES, SPORTS, TIERS } from './config.js';
+import { LEAGUES, SPORTS, TIERS, PUSH_CONFIG } from './config.js';
 import * as api from './api.js';
 
 // ---------------- Estado ----------------
@@ -8,9 +8,13 @@ const defaults = {
   favs: {}, // key -> { key, src, leagueKey, teamId, name, logo }
   tiers: ['s', 'a'],
   standingsLeague: 'bra.1',
+  notif: { enabled: false, start: true, goal: true, halftime: true, end: true, stats: true, esports: true },
 };
 const store = (() => {
-  try { return { ...defaults, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { return { ...defaults }; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LS) || '{}');
+    return { ...defaults, ...parsed, notif: { ...defaults.notif, ...(parsed.notif || {}) } };
+  } catch { return { ...defaults, notif: { ...defaults.notif } }; }
 })();
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(store)); } catch {} };
 
@@ -66,6 +70,7 @@ function toggleFav(m, team) {
     toast(`★ ${team.name} adicionado aos favoritos`);
   }
   save();
+  syncPushIfActive();
 }
 
 function sportMatch(m, s) {
@@ -1066,6 +1071,127 @@ function exportICS(list) {
   toast('Arquivo .ics gerado — abra para adicionar à sua agenda');
 }
 
+// ---------------- Notificações Web Push ----------------
+const NOTIF_OPTS = [
+  ['start', 'Início da partida', 'Aviso quando o jogo dos seus favoritos começar'],
+  ['goal', 'Gol / Placar ao vivo', 'Atualização de placar em tempo real'],
+  ['halftime', 'Intervalo', 'Placar do intervalo'],
+  ['end', 'Fim de jogo', 'Resultado final da partida'],
+  ['stats', 'Resumo de estatísticas', 'Posse de bola, finalizações e cartões no intervalo/fim'],
+  ['esports', 'CS2 e Valorant', 'Fim de mapa e resultado final da série'],
+];
+const pushConfigured = () => Boolean(PUSH_CONFIG?.workerUrl && PUSH_CONFIG?.vapidPublicKey);
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function urlBase64ToUint8Array(base64) {
+  const pad = '='.repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+function notifCardHTML() {
+  if (!pushConfigured()) {
+    return `<div class="card"><div class="row"><div class="grow"><b>Configuração pendente</b><div class="sub">Preencha <code>workerUrl</code> e <code>vapidPublicKey</code> em <code>public/config.js</code> seguindo o guia <code>NOTIFICACOES.md</code>.</div></div></div></div>`;
+  }
+  if (isIOS() && !isStandalone()) {
+    return `<div class="card"><div class="row"><div class="grow"><b>Instale no iPhone para ativar</b><div class="sub">No Safari, toque em Compartilhar → <b>Adicionar à Tela de Início</b> e abra o app pelo ícone na tela inicial.</div></div></div></div>`;
+  }
+  if (!pushSupported()) {
+    return `<div class="card"><div class="row"><div class="grow"><b>Navegador sem suporte a Push</b><div class="sub">Use o Safari (iOS 16.4+ instalado) ou Chrome no Android.</div></div></div></div>`;
+  }
+  const on = !!store.notif.enabled;
+  return `<div class="card">
+    <div class="row">
+      <div class="grow"><b>Alertas dos times favoritos</b><div class="sub">${on ? 'Ativo neste aparelho' : 'Desativado · toque para ativar no celular'}</div></div>
+      <button class="btn small ${on ? 'ghost' : ''}" id="btn-push-toggle">${on ? 'Desativar' : 'Ativar'}</button>
+    </div>
+    ${NOTIF_OPTS.map(([k, title, sub]) => `<button class="row" style="width:100%;text-align:left" data-npref="${k}"><div class="grow">${title}<div class="sub">${sub}</div></div><span class="switch ${store.notif[k] ? 'on' : ''}"></span></button>`).join('')}
+    ${on ? `<div class="row"><button class="btn ghost small" id="btn-push-test" style="width:100%">🔔 Enviar notificação de teste</button></div>` : ''}
+  </div>`;
+}
+
+async function syncPushSubscription(sub) {
+  if (!pushConfigured() || !sub) return;
+  const r = await fetch(`${PUSH_CONFIG.workerUrl.replace(/\/$/, '')}/subscribe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ subscription: sub.toJSON ? sub.toJSON() : sub, favs: Object.values(store.favs), prefs: store.notif }),
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+}
+
+async function syncPushIfActive() {
+  if (!store.notif.enabled || !pushConfigured() || !pushSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await syncPushSubscription(sub);
+  } catch {}
+}
+
+async function enablePush() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Permissão de notificações negada'); return; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(PUSH_CONFIG.vapidPublicKey),
+      });
+    }
+    store.notif.enabled = true;
+    save();
+    await syncPushSubscription(sub);
+    toast('🔔 Notificações ativadas!');
+    render();
+  } catch (e) {
+    store.notif.enabled = false;
+    save();
+    toast(`Erro ao ativar: ${e.message || e}`);
+  }
+}
+
+async function disablePush() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      await fetch(`${PUSH_CONFIG.workerUrl.replace(/\/$/, '')}/unsubscribe`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+  } finally {
+    store.notif.enabled = false;
+    save();
+    toast('Notificações desativadas');
+    render();
+  }
+}
+
+async function sendTestPush() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) { toast('Ative as notificações primeiro'); return; }
+    const r = await fetch(`${PUSH_CONFIG.workerUrl.replace(/\/$/, '')}/test`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    toast('Notificação de teste enviada!');
+  } catch (e) {
+    toast(`Falha no teste: ${e.message || e}`);
+  }
+}
+
 // ---------------- Ajustes ----------------
 function viewAjustes() {
   const groups = [
@@ -1082,6 +1208,8 @@ function viewAjustes() {
       <input class="input" id="add-q" placeholder="Filtrar ou buscar time…" style="margin-top:8px"><div id="add-results"></div></div>
   </div>
   ${groups.map(([title, ls]) => `<div class="subhead" style="margin:14px 16px 8px">${title}</div><div class="card">${ls.map((l) => `<button class="row" style="width:100%;text-align:left" data-league="${l.key}"><span style="font-size:18px">${l.flag}</span><div class="grow">${esc(l.name)}</div><span class="switch ${store.enabled.includes(l.key) ? 'on' : ''}"></span></button>`).join('')}</div>`).join('')}
+  <div class="subhead" style="margin:14px 16px 8px">Notificações no celular</div>
+  ${notifCardHTML()}
   <div class="subhead" style="margin:14px 16px 8px">Nível dos torneios de e-sports</div>
   <div class="card"><div class="row" style="flex-wrap:wrap;gap:8px">${TIERS.map((t) => `<button class="chip ${store.tiers.includes(t) ? 'active' : ''}" data-tier="${t}">Tier ${t.toUpperCase()}</button>`).join('')}</div>
   <div class="row"><div class="sub">S = maiores eventos (Majors, Masters). Ative B/C para ver ligas menores.</div></div></div>
@@ -1162,7 +1290,18 @@ function bindView() {
     save(); ui.matches = []; b.classList.toggle('active');
   });
   bindMatchLinks(v);
-  v.querySelectorAll('[data-unfav]').forEach((b) => b.onclick = () => { delete store.favs[b.dataset.unfav]; save(); render(); });
+  v.querySelectorAll('[data-unfav]').forEach((b) => b.onclick = () => { delete store.favs[b.dataset.unfav]; save(); syncPushIfActive(); render(); });
+  v.querySelectorAll('[data-npref]').forEach((b) => b.onclick = () => {
+    const k = b.dataset.npref;
+    store.notif[k] = !store.notif[k];
+    save();
+    b.querySelector('.switch')?.classList.toggle('on', !!store.notif[k]);
+    syncPushIfActive();
+  });
+  const btnPush = $('#btn-push-toggle');
+  if (btnPush) btnPush.onclick = () => (store.notif.enabled ? disablePush() : enablePush());
+  const btnPushTest = $('#btn-push-test');
+  if (btnPushTest) btnPushTest.onclick = sendTestPush;
   const addL = $('#add-league'); const addQ = $('#add-q');
   if (addL) {
     addL.onchange = showTeamResults; let t; addQ.oninput = () => { clearTimeout(t); t = setTimeout(showTeamResults, 300); };

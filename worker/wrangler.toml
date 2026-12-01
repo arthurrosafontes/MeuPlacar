@@ -1,0 +1,10 @@
+name = "meuplacar-push"
+main = "push-worker.js"
+compatibility_date = "2025-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "MP_KV"
+id = "COLE_O_ID_DO_SEU_KV_AQUI"

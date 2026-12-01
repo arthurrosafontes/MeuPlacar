@@ -37,3 +37,9 @@ export const SPORTS = [
 
 // Tiers de torneio da PandaScore (s = maiores eventos).
 export const TIERS = ['s', 'a', 'b', 'c', 'd'];
+
+// Notificações Web Push (Cloudflare Worker gratuito — veja NOTIFICACOES.md)
+export const PUSH_CONFIG = {
+  workerUrl: '',      // ex.: 'https://meuplacar-push.SEU-SUBDOMINIO.workers.dev'
+  vapidPublicKey: '', // chave pública VAPID (base64url)
+};

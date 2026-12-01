@@ -1,5 +1,5 @@
 // Service worker: app abre offline; dados = rede primeiro, cache como reserva; escudos em cache.
-const VERSION = 'meuplacar-v9';
+const VERSION = 'meuplacar-v10';
 const BASE = new URL('./', self.location).pathname; // ex.: /meuplacar/
 const SHELL = ['', 'index.html', 'styles.css', 'app.js', 'api.js', 'config.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
 
@@ -53,4 +53,30 @@ self.addEventListener('fetch', (e) => {
       try { const r = await fetch(e.request); if (r.ok || r.type === 'opaque') cache.put(e.request, r.clone()); return r; } catch { return Response.error(); }
     })());
   }
+});
+
+// Notificações Web Push (iPhone iOS 16.4+ PWA e Android)
+self.addEventListener('push', (e) => {
+  let data = { title: 'MeuPlacar', body: 'Atualização de partida' };
+  try { if (e.data) data = { ...data, ...e.data.json() }; } catch { if (e.data) data.body = e.data.text(); }
+  e.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body,
+    icon: BASE + 'icons/icon-192.png',
+    badge: BASE + 'icons/icon-192.png',
+    tag: data.tag || 'meuplacar',
+    renotify: !!data.tag,
+    data: { url: data.url || BASE },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const target = e.notification.data?.url || BASE;
+  e.waitUntil((async () => {
+    const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of list) {
+      if (c.url.includes(BASE) && 'focus' in c) return c.focus();
+    }
+    return clients.openWindow(target);
+  })());
 });
