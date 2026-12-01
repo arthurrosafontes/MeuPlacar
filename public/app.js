@@ -717,9 +717,9 @@ function viewTabelasShell() {
   const opts = LEAGUES.filter((l) => (l.src === 'espn' || l.src === 'kl' || l.key === 'valorant') && store.enabled.includes(l.key))
     .map((l) => `<option value="${l.key}" ${store.standingsLeague === l.key ? 'selected' : ''}>${l.flag} ${esc(l.key === 'valorant' ? 'Valorant — melhores jogadores' : l.name)}</option>`).join('');
   let mode = store.standingsLeague === 'valorant' ? 'lead' : (ui.tblMode || 'class');
-  if (mode === 'ko' && (!leagueByKey(store.standingsLeague)?.cup || leagueByKey(store.standingsLeague)?.src === 'kl')) mode = 'class';
+  if (mode === 'ko' && !leagueByKey(store.standingsLeague)?.cup) mode = 'class';
   return `<h2 class="section-title">Tabelas</h2><div style="margin:0 10px 10px"><select class="input" id="sel-league">${opts}</select></div>
-    ${store.standingsLeague === 'valorant' ? '' : `<div class="tabs"><button data-tmode="class" class="${mode === 'class' ? 'active' : ''}">Classificação</button>${leagueByKey(store.standingsLeague)?.cup && leagueByKey(store.standingsLeague)?.src !== 'kl' ? `<button data-tmode="ko" class="${mode === 'ko' ? 'active' : ''}">Mata-mata</button>` : ''}<button data-tmode="lead" class="${mode === 'lead' ? 'active' : ''}">Artilharia${leagueByKey(store.standingsLeague)?.cup ? '' : ' e líderes'}</button></div>`}
+    ${store.standingsLeague === 'valorant' ? '' : `<div class="tabs"><button data-tmode="class" class="${mode === 'class' ? 'active' : ''}">Classificação</button>${leagueByKey(store.standingsLeague)?.cup ? `<button data-tmode="ko" class="${mode === 'ko' ? 'active' : ''}">Mata-mata</button>` : ''}<button data-tmode="lead" class="${mode === 'lead' ? 'active' : ''}">Artilharia${leagueByKey(store.standingsLeague)?.cup ? '' : ' e líderes'}</button></div>`}
     <div id="stand"><div class="skeleton"></div></div>`;
 }
 
@@ -736,7 +736,7 @@ async function loadStandings() {
   }
   if (!lg) { el.innerHTML = '<div class="empty"><b>Nenhuma competição ativa</b></div>'; return; }
   let mode = ui.tblMode || 'class';
-  if (mode === 'ko' && (!lg.cup || lg.src === 'kl')) mode = 'class';
+  if (mode === 'ko' && !lg.cup) mode = 'class';
   try {
     if (mode === 'ko') {
       const br = await api.bracket(lg);
@@ -796,7 +796,7 @@ function bindLeaders(el, cats, lg) {
   bindMatchLinks(el);
 }
 
-const STAGE_PT = { 'First Stage': '1ª fase', 'Second Stage': '2ª fase', 'Third Stage': '3ª fase', 'First Round': '1ª fase', 'Second Round': '2ª fase', 'Third Round': '3ª fase', 'Fourth Round': '4ª fase', 'Fifth Round': '5ª fase', 'Knockout Round Playoffs': 'Playoffs', 'Playoffs': 'Playoffs', 'Knockout Playoffs': 'Playoffs', 'Round of 32': '16 avos', 'Rd of 32': '16 avos', 'Rd of 16': 'Oitavas', 'Round of 16': 'Oitavas', 'Quarterfinals': 'Quartas', 'Semifinals': 'Semifinal', 'Final': 'Final', 'Third Place': '3º lugar' };
+const STAGE_PT = { 'First Stage': '1ª fase', 'Second Stage': '2ª fase', 'Third Stage': '3ª fase', 'First Round': '1ª fase', 'Second Round': '2ª fase', 'Third Round': '3ª fase', 'Fourth Round': '4ª fase', 'Fifth Round': '5ª fase', 'Knockout Round Playoffs': 'Playoffs', 'Playoffs': 'Playoffs', 'Knockout Playoffs': 'Playoffs', 'Last Chance': 'Repescagem', 'Play-In': 'Play-In', 'Round of 32': '16 avos', 'Rd of 32': '16 avos', 'Rd of 16': 'Oitavas', 'Round of 16': 'Oitavas', 'Quarterfinals': 'Quartas', 'Quarter-Finals': 'Quartas', 'Semifinals': 'Semifinal', 'Semi-Finals': 'Semifinal', 'Final': 'Final', 'Third Place': '3º lugar' };
 const stageName = (l) => STAGE_PT[l] || l;
 
 function renderBracketInto(el, br, lg, hl = []) {

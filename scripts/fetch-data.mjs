@@ -616,10 +616,11 @@ async function main() {
       const normTeam = (id) => teamMap.get(Number(id)) || { id: id ? `kl${id}` : '', displayName: 'A definir', shortDisplayName: 'TBD', abbreviation: 'TBD', logo: '' };
       const klEvents = [];
       const groupTables = [];
+      const koStages = [];
 
       for (const phase of seasonData?.phases || []) {
         const phaseName = phase.name || phase.displayName || '';
-        const isPlayoff = /playoff|final|semi|quart|oitav|knockout|mata|last chance/i.test(phaseName);
+        const isPlayoff = /playoff|final|semi|quart|oitav|knockout|mata|last chance|play-?in/i.test(phaseName);
         for (const group of phase.groups || []) {
           const tableMap = new Map();
           const ensureRow = (tid) => {
@@ -634,6 +635,8 @@ async function main() {
 
           for (const turn of group.turns || []) {
             const turnName = turn.name || turn.displayName || '';
+            const turnIsKO = isPlayoff || /playoff|final|semi|quart|oitav|knockout|mata|last chance|play-?in/i.test(turnName);
+            const turnTies = [];
             for (const m of turn.matches || []) {
               if (!m.date) continue;
               const hid = m.participants?.homeTeamId;
@@ -656,6 +659,7 @@ async function main() {
               const noteParts = [season.displayName || season.name, phaseName, turnName, hasPen ? `Shootout ${hp}-${ap}` : ''].filter(Boolean);
               const linesHome = [sc.homeScore1T, sc.homeScore2T].filter((x) => x != null).map((x) => ({ displayValue: String(x) }));
               const linesAway = [sc.awayScore1T, sc.awayScore2T].filter((x) => x != null).map((x) => ({ displayValue: String(x) }));
+              const htm = normTeam(hid), atm = normTeam(aid);
 
               klEvents.push({
                 id: `kl${m.id}`,
@@ -663,15 +667,35 @@ async function main() {
                 competitions: [{
                   date: m.date,
                   competitors: [
-                    { homeAway: 'home', winner: homeWin, score: state === 'pre' && hs == null ? null : String(hs ?? 0), team: normTeam(hid), ...(linesHome.length ? { linescores: linesHome } : {}) },
-                    { homeAway: 'away', winner: awayWin, score: state === 'pre' && as == null ? null : String(as ?? 0), team: normTeam(aid), ...(linesAway.length ? { linescores: linesAway } : {}) },
+                    { homeAway: 'home', winner: homeWin, score: state === 'pre' && hs == null ? null : String(hs ?? 0), team: htm, ...(linesHome.length ? { linescores: linesHome } : {}) },
+                    { homeAway: 'away', winner: awayWin, score: state === 'pre' && as == null ? null : String(as ?? 0), team: atm, ...(linesAway.length ? { linescores: linesAway } : {}) },
                   ],
                   status: { displayClock: clock, type: { state, name: state === 'post' ? 'STATUS_FULL_TIME' : state === 'in' ? 'STATUS_IN_PROGRESS' : 'STATUS_SCHEDULED', shortDetail: clock } },
                   notes: noteParts.length ? [{ headline: noteParts.join(' · ') }] : undefined,
                 }],
               });
 
-              if (!isPlayoff && hid && aid) {
+              if (turnIsKO) {
+                const tidA = htm.id || `tbd-h-${m.id}`;
+                const tidB = atm.id || `tbd-a-${m.id}`;
+                const played = state !== 'pre' && hs != null && as != null;
+                turnTies.push({
+                  teams: [
+                    { id: tidA, name: htm.displayName, short: htm.shortDisplayName, logo: htm.logo },
+                    { id: tidB, name: atm.displayName, short: atm.shortDisplayName, logo: atm.logo },
+                  ],
+                  agg: played ? { [tidA]: Number(hs), [tidB]: Number(as) } : null,
+                  pens: hasPen ? { [tidA]: String(hp), [tidB]: String(ap) } : null,
+                  winner: homeWin ? tidA : awayWin ? tidB : null,
+                  done: state === 'post',
+                  live: state === 'in',
+                  note: hasPen ? `Shootout ${hp}-${ap}` : '',
+                  legs: [{
+                    id: `kl${m.id}`, date: m.date, state, clock, leg: 1, home: tidA,
+                    score: { [tidA]: played ? String(hs) : null, [tidB]: played ? String(as) : null },
+                  }],
+                });
+              } else if (hid && aid) {
                 const hr = ensureRow(hid), ar = ensureRow(aid);
                 if (state === 'post' && hs != null && as != null && hr && ar) {
                   const hn = Number(hs), an = Number(as);
@@ -686,6 +710,12 @@ async function main() {
                   } else { hr.pts += 1; ar.pts += 1; }
                 }
               }
+            }
+            if (turnIsKO && turnTies.length) {
+              const label = turnName || group.name || phaseName || 'Playoffs';
+              const existing = koStages.find((s) => s.label === label);
+              if (existing) existing.ties.push(...turnTies);
+              else koStages.push({ label, detail: '', ko: true, ties: turnTies });
             }
           }
 
@@ -717,6 +747,7 @@ async function main() {
 
       await write(`espn/${lg.key}.json`, klEvents);
       if (groupTables.length) await write(`standings/${lg.key}.json`, groupTables);
+      if (koStages.length) await write(`bracket/${lg.key}.json`, { stages: koStages, updated: now.toISOString(), pending: 0 });
       if (rawTeams.length) {
         await write(`teams/${lg.key}.json`, rawTeams.map((t) => ({
           id: `kl${t.id}`, name: t.name || t.completeName || '?', short: t.shortName || t.name || '?', logo: t.logo?.url || '',

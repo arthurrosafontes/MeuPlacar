@@ -18,7 +18,7 @@ export const LEAGUES = [
   { key: 'por.1', name: 'Liga Portugal', short: 'Liga Portugal', sport: 'soccer', src: 'espn', path: 'soccer/por.1', flag: '🇵🇹', on: true },
   { key: 'uefa.champions', name: 'Champions League', short: 'Champions', sport: 'soccer', src: 'espn', path: 'soccer/uefa.champions', flag: '🇪🇺', cup: true, on: false },
   // Kings League
-  { key: 'kl.bra', name: 'Kings League / Cup Brasil', short: 'Kings Brasil', sport: 'kings', src: 'kl', klComp: 17, flag: '👑', on: true },
+  { key: 'kl.bra', name: 'Kings League / Cup Brasil', short: 'Kings Brasil', sport: 'kings', src: 'kl', klComp: 17, cup: true, flag: '👑', on: true },
   { key: 'kl.kwc', name: 'Kings World Cup Clubs', short: 'Kings World Cup', sport: 'kings', src: 'kl', klComp: 8, cup: true, flag: '🏆', on: true },
   { key: 'kl.kwcn', name: 'Kings World Cup Nations', short: 'KWC Nations', sport: 'kings', src: 'kl', klComp: 18, cup: true, flag: '🌍', on: true },
   // EUA
