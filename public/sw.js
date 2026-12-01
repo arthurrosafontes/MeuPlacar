@@ -1,7 +1,7 @@
 // Service worker: app abre offline; dados = rede primeiro, cache como reserva; escudos em cache.
-const VERSION = 'meuplacar-v3';
+const VERSION = 'meuplacar-v4';
 const BASE = new URL('./', self.location).pathname; // ex.: /meuplacar/
-const SHELL = ['', 'index.html', 'styles.css', 'app.js', 'api.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
+const SHELL = ['', 'index.html', 'styles.css', 'app.js', 'api.js', 'config.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'].map((p) => BASE + p);
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
