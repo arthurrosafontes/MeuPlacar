@@ -11,6 +11,13 @@ const VLR = process.env.VLR_BASE || ''; // servidor local do vlrggapi (iniciado 
 const HIST_YEARS = 5;
 const FD = process.env.FD_BASE || 'https://api.football-data.org/v4';
 const FD_TOKEN = process.env.FOOTBALL_DATA_TOKEN || '';
+const KL = process.env.KL_BASE || 'https://kingsleague.pro';
+const KL_HEADERS = {
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  accept: 'application/json',
+  referer: 'https://kingsleague.pro/pt/brazil',
+  origin: 'https://kingsleague.pro',
+};
 // Códigos do football-data.org (fonte reserva, plano grátis) para as ligas do app
 const FD_CODES = { 'eng.1': 'PL', 'esp.1': 'PD', 'ita.1': 'SA', 'ger.1': 'BL1', 'fra.1': 'FL1', 'por.1': 'PPL', 'uefa.champions': 'CL', 'bra.1': 'BSA' };
 const OUT = path.resolve(process.argv[2] || 'public/data');
@@ -576,6 +583,181 @@ async function main() {
         log(`✔ valorant: estatísticas de ${nm} partidas`);
       }
     } catch (e) { log(`✘ valorant/vlr: ${e}`); }
+  }
+
+  // 8) Kings League / Kings Cup / Kings World Cup (kingsleague.pro — grátis, sem chave)
+  const klLeagues = LEAGUES.filter((l) => l.src === 'kl');
+  for (const lg of klLeagues) {
+    try {
+      const clusters = await get(`${KL}/api/v1/competition/season-clusters?genders=male&genders=both&competitions=${lg.klComp}`, KL_HEADERS, 2);
+      const allSeasons = (Array.isArray(clusters) ? clusters : (clusters?.data || clusters?.clusters || []))
+        .flatMap((c) => c.seasons || [])
+        .filter((s) => !lg.klComp || Number(s.competitionId ?? s.competition?.id) === lg.klComp);
+      const season = allSeasons.find((s) => s.isCurrent) || allSeasons.sort((a, b) => Number(b.id) - Number(a.id))[0];
+      if (!season?.id) throw new Error('nenhuma temporada encontrada');
+
+      const [seasonData, teamsResp] = await Promise.all([
+        get(`${KL}/api/v1/competition/seasons/${season.id}?lang=pt`, KL_HEADERS, 2),
+        get(`${KL}/api/v1/competition/seasons/${season.id}/teams`, KL_HEADERS, 2).catch(() => ({ teams: [] })),
+      ]);
+
+      const rawTeams = teamsResp?.teams || (Array.isArray(teamsResp) ? teamsResp : []);
+      const teamMap = new Map();
+      rawTeams.forEach((t) => {
+        teamMap.set(Number(t.id), {
+          id: `kl${t.id}`,
+          displayName: t.name || t.completeName || t.shortName || '?',
+          shortDisplayName: t.shortName || t.name || '?',
+          abbreviation: t.shortName || '',
+          logo: t.logo?.url || '',
+        });
+      });
+
+      const normTeam = (id) => teamMap.get(Number(id)) || { id: id ? `kl${id}` : '', displayName: 'A definir', shortDisplayName: 'TBD', abbreviation: 'TBD', logo: '' };
+      const klEvents = [];
+      const groupTables = [];
+
+      for (const phase of seasonData?.phases || []) {
+        const phaseName = phase.name || phase.displayName || '';
+        const isPlayoff = /playoff|final|semi|quart|oitav|knockout|mata|last chance/i.test(phaseName);
+        for (const group of phase.groups || []) {
+          const tableMap = new Map();
+          const ensureRow = (tid) => {
+            if (!tid) return null;
+            const k = Number(tid);
+            if (!tableMap.has(k)) {
+              const tm = normTeam(k);
+              tableMap.set(k, { id: tm.id, team: tm, gp: 0, w: 0, pw: 0, pl: 0, l: 0, gf: 0, ga: 0, pts: 0 });
+            }
+            return tableMap.get(k);
+          };
+
+          for (const turn of group.turns || []) {
+            const turnName = turn.name || turn.displayName || '';
+            for (const m of turn.matches || []) {
+              if (!m.date) continue;
+              const hid = m.participants?.homeTeamId;
+              const aid = m.participants?.awayTeamId;
+              const st = String(m.status || '').toLowerCase();
+              const state = (st === 'ended' || st === 'finished' || st === 'played')
+                ? 'post'
+                : (st === 'live' || st === 'playing' || st === 'in_progress' || st === 'inplay' || (Number(m.currentMinute) > 0 && st !== 'ended'))
+                  ? 'in'
+                  : 'pre';
+              const sc = m.scores || {};
+              const hs = sc.homeScore;
+              const as = sc.awayScore;
+              const hp = sc.homeScoreP;
+              const ap = sc.awayScoreP;
+              const hasPen = (hp != null || ap != null) && hs != null && as != null && Number(hs) === Number(as);
+              const homeWin = state === 'post' && (hasPen ? Number(hp) > Number(ap) : Number(hs) > Number(as));
+              const awayWin = state === 'post' && (hasPen ? Number(ap) > Number(hp) : Number(as) > Number(hs));
+              const clock = m.currentMinute ? `${m.currentMinute}'` : (state === 'in' ? 'Ao vivo' : state === 'post' ? 'Fim' : '');
+              const noteParts = [season.displayName || season.name, phaseName, turnName, hasPen ? `Shootout ${hp}-${ap}` : ''].filter(Boolean);
+              const linesHome = [sc.homeScore1T, sc.homeScore2T].filter((x) => x != null).map((x) => ({ displayValue: String(x) }));
+              const linesAway = [sc.awayScore1T, sc.awayScore2T].filter((x) => x != null).map((x) => ({ displayValue: String(x) }));
+
+              klEvents.push({
+                id: `kl${m.id}`,
+                date: m.date,
+                competitions: [{
+                  date: m.date,
+                  competitors: [
+                    { homeAway: 'home', winner: homeWin, score: state === 'pre' && hs == null ? null : String(hs ?? 0), team: normTeam(hid), ...(linesHome.length ? { linescores: linesHome } : {}) },
+                    { homeAway: 'away', winner: awayWin, score: state === 'pre' && as == null ? null : String(as ?? 0), team: normTeam(aid), ...(linesAway.length ? { linescores: linesAway } : {}) },
+                  ],
+                  status: { displayClock: clock, type: { state, name: state === 'post' ? 'STATUS_FULL_TIME' : state === 'in' ? 'STATUS_IN_PROGRESS' : 'STATUS_SCHEDULED', shortDetail: clock } },
+                  notes: noteParts.length ? [{ headline: noteParts.join(' · ') }] : undefined,
+                }],
+              });
+
+              if (!isPlayoff && hid && aid) {
+                const hr = ensureRow(hid), ar = ensureRow(aid);
+                if (state === 'post' && hs != null && as != null && hr && ar) {
+                  const hn = Number(hs), an = Number(as);
+                  hr.gp++; ar.gp++;
+                  hr.gf += hn; hr.ga += an;
+                  ar.gf += an; ar.ga += hn;
+                  if (hn > an) { hr.w++; hr.pts += 3; ar.l++; }
+                  else if (an > hn) { ar.w++; ar.pts += 3; hr.l++; }
+                  else if (hasPen) {
+                    if (Number(hp) > Number(ap)) { hr.pw++; hr.pts += 2; ar.pl++; ar.pts += 1; }
+                    else { ar.pw++; ar.pts += 2; hr.pl++; hr.pts += 1; }
+                  } else { hr.pts += 1; ar.pts += 1; }
+                }
+              }
+            }
+          }
+
+          if (!isPlayoff && tableMap.size) {
+            const rows = [...tableMap.values()].sort((a, b) =>
+              (b.pts - a.pts) || ((b.w + b.pw) - (a.w + a.pw)) || ((b.gf - b.ga) - (a.gf - a.ga)) || (b.gf - a.gf)
+            );
+            groupTables.push({
+              name: group.name && (phase.groups.length > 1 || (seasonData.phases || []).length > 1) ? `${phaseName ? phaseName + ' · ' : ''}${group.name}` : (group.name || phaseName || ''),
+              entries: rows.map((r, i) => {
+                const gd = r.gf - r.ga;
+                return {
+                  team: { id: r.team.id, displayName: r.team.displayName, abbreviation: r.team.abbreviation, logos: r.team.logo ? [{ href: r.team.logo }] : [] },
+                  stats: [
+                    ['rank', i + 1],
+                    ['gamesPlayed', r.gp],
+                    ['wins', r.w],
+                    ['ties', r.pw],
+                    ['losses', r.l + r.pl],
+                    ['pointDifferential', gd > 0 ? `+${gd}` : gd],
+                    ['points', r.pts],
+                  ].map(([name, v]) => ({ name, displayValue: String(v) })),
+                };
+              }),
+            });
+          }
+        }
+      }
+
+      await write(`espn/${lg.key}.json`, klEvents);
+      if (groupTables.length) await write(`standings/${lg.key}.json`, groupTables);
+      if (rawTeams.length) {
+        await write(`teams/${lg.key}.json`, rawTeams.map((t) => ({
+          id: `kl${t.id}`, name: t.name || t.completeName || '?', short: t.shortName || t.name || '?', logo: t.logo?.url || '',
+        })).sort((a, b) => a.name.localeCompare(b.name)));
+      }
+
+      if (fullRun || !(await readOld(`leaders/${lg.key}.json`))) {
+        try {
+          const stats = await get(`${KL}/api/stats?season=${season.id}&type=players&mainCode=GOL&secondaryCodes=GOL-2X,GOL-A,GOL-R-ALL,GOL-R-ALL-X,GOL-SHO-REG,GOL-SHO-X,PG&orderBy=ranking&sortOrder=ASC&ctxGenders=male&ctxGenders=both`, KL_HEADERS, 2);
+          const list = Array.isArray(stats) ? stats : (stats?.data || stats?.items || []);
+          const toRow = (x, code) => {
+            const rd = x.rankingData || {};
+            const tm = teamMap.get(Number(x.team?.id));
+            return {
+              player: x.player?.shortName || x.player?.name || '?',
+              team: tm?.displayName || x.team?.shortName || '',
+              teamId: tm?.id || (x.team?.id ? `kl${x.team.id}` : ''),
+              teamLogo: tm?.logo || '',
+              pos: x.player?.role || '',
+              value: Number(rd[code]?.total ?? 0),
+              display: String(rd[code]?.total ?? 0),
+              apps: rd[code]?.matchesPlayed ?? rd.GOL?.matchesPlayed ?? null,
+              goals: Number(rd.GOL?.total ?? 0),
+              assists: Number(rd['GOL-A']?.total ?? 0),
+            };
+          };
+          const goals = list.map((x) => toRow(x, 'GOL')).filter((r) => r.value > 0).sort((a, b) => b.value - a.value).slice(0, 30);
+          const assists = list.map((x) => toRow(x, 'GOL-A')).filter((r) => r.value > 0).sort((a, b) => b.value - a.value).slice(0, 30);
+          const cats = [];
+          if (goals.length) cats.push({ key: 'goalsLeaders', title: 'Gols', rows: goals });
+          if (assists.length) cats.push({ key: 'assistsLeaders', title: 'Assistências', rows: assists });
+          if (cats.length) await write(`leaders/${lg.key}.json`, cats);
+        } catch (e) { log(`  kl leaders ${lg.key}: ${e}`); }
+      }
+
+      meta.leagues[lg.key] = { ok: true, events: klEvents.length, season: season.displayName || season.name };
+      log(`✔ ${lg.key}: ${klEvents.length} jogos (${season.displayName || season.name}), ${groupTables.length} grupos`);
+    } catch (e) {
+      meta.leagues[lg.key] = { ok: false, error: String(e) };
+      log(`✘ ${lg.key}: ${e}`);
+    }
   }
 
   await write('meta.json', meta);

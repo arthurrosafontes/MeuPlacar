@@ -13,6 +13,11 @@ const store = (() => {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { return { ...defaults }; }
 })();
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(store)); } catch {} };
+if (!store.klAdded) {
+  LEAGUES.filter((l) => l.src === 'kl' && l.on).forEach((l) => { if (!store.enabled.includes(l.key)) store.enabled.push(l.key); });
+  store.klAdded = true;
+  save();
+}
 
 const ui = {
   tab: 'jogos',
@@ -52,7 +57,7 @@ function toast(msg) {
 }
 
 function favKey(m, team) {
-  return m.src === 'espn' ? `espn:${m.sport}:${team.id}` : `ps:${m.league.game}:${team.id}`;
+  return m.src !== 'ps' ? `espn:${m.sport}:${team.id}` : `ps:${m.league.game}:${team.id}`;
 }
 const isFav = (m, team) => !!store.favs[favKey(m, team)];
 const matchHasFav = (m) => isFav(m, m.home) || isFav(m, m.away);
@@ -72,6 +77,7 @@ function sportMatch(m, s) {
   if (s === 'all') return true;
   if (s === 'fav') return matchHasFav(m);
   if (s === 'soccer') return m.sport === 'soccer';
+  if (s === 'kings') return m.sport === 'kings';
   return m.league.key === s;
 }
 
@@ -114,6 +120,7 @@ function viewJogos() {
   const enabledSports = SPORTS.filter((s) => {
     if (s.key === 'all' || s.key === 'fav') return true;
     if (s.key === 'soccer') return LEAGUES.some((l) => l.sport === 'soccer' && store.enabled.includes(l.key));
+    if (s.key === 'kings') return LEAGUES.some((l) => l.sport === 'kings' && store.enabled.includes(l.key));
     return store.enabled.includes(s.key);
   });
   const liveCount = ui.matches.filter((m) => m.state === 'in').length;
@@ -707,17 +714,17 @@ function psStreamsHTML(d) {
 
 // ---------------- Tabelas ----------------
 function viewTabelasShell() {
-  const opts = LEAGUES.filter((l) => (l.src === 'espn' || l.key === 'valorant') && store.enabled.includes(l.key))
+  const opts = LEAGUES.filter((l) => (l.src === 'espn' || l.src === 'kl' || l.key === 'valorant') && store.enabled.includes(l.key))
     .map((l) => `<option value="${l.key}" ${store.standingsLeague === l.key ? 'selected' : ''}>${l.flag} ${esc(l.key === 'valorant' ? 'Valorant — melhores jogadores' : l.name)}</option>`).join('');
   let mode = store.standingsLeague === 'valorant' ? 'lead' : (ui.tblMode || 'class');
-  if (mode === 'ko' && !leagueByKey(store.standingsLeague)?.cup) mode = 'class';
+  if (mode === 'ko' && (!leagueByKey(store.standingsLeague)?.cup || leagueByKey(store.standingsLeague)?.src === 'kl')) mode = 'class';
   return `<h2 class="section-title">Tabelas</h2><div style="margin:0 10px 10px"><select class="input" id="sel-league">${opts}</select></div>
-    ${store.standingsLeague === 'valorant' ? '' : `<div class="tabs"><button data-tmode="class" class="${mode === 'class' ? 'active' : ''}">Classificação</button>${leagueByKey(store.standingsLeague)?.cup ? `<button data-tmode="ko" class="${mode === 'ko' ? 'active' : ''}">Mata-mata</button>` : ''}<button data-tmode="lead" class="${mode === 'lead' ? 'active' : ''}">Artilharia${leagueByKey(store.standingsLeague)?.cup ? '' : ' e líderes'}</button></div>`}
+    ${store.standingsLeague === 'valorant' ? '' : `<div class="tabs"><button data-tmode="class" class="${mode === 'class' ? 'active' : ''}">Classificação</button>${leagueByKey(store.standingsLeague)?.cup && leagueByKey(store.standingsLeague)?.src !== 'kl' ? `<button data-tmode="ko" class="${mode === 'ko' ? 'active' : ''}">Mata-mata</button>` : ''}<button data-tmode="lead" class="${mode === 'lead' ? 'active' : ''}">Artilharia${leagueByKey(store.standingsLeague)?.cup ? '' : ' e líderes'}</button></div>`}
     <div id="stand"><div class="skeleton"></div></div>`;
 }
 
 async function loadStandings() {
-  const enabledEspn = LEAGUES.filter((l) => (l.src === 'espn' || l.key === 'valorant') && store.enabled.includes(l.key));
+  const enabledEspn = LEAGUES.filter((l) => (l.src === 'espn' || l.src === 'kl' || l.key === 'valorant') && store.enabled.includes(l.key));
   let lg = leagueByKey(store.standingsLeague);
   if (!lg || !enabledEspn.includes(lg)) lg = enabledEspn[0];
   const el = $('#stand');
@@ -729,7 +736,7 @@ async function loadStandings() {
   }
   if (!lg) { el.innerHTML = '<div class="empty"><b>Nenhuma competição ativa</b></div>'; return; }
   let mode = ui.tblMode || 'class';
-  if (mode === 'ko' && !lg.cup) mode = 'class';
+  if (mode === 'ko' && (!lg.cup || lg.src === 'kl')) mode = 'class';
   try {
     if (mode === 'ko') {
       const br = await api.bracket(lg);
@@ -878,7 +885,7 @@ function leadersHTML(cats, lg) {
   if (!cats?.length) return '<div class="empty"><b>Sem estatísticas de jogadores</b>A ESPN não publica líderes para esta competição.</div>';
   const cur = cats.find((c) => c.key === ui.leadCat) || cats[0];
   const chips = `<div class="chips" style="padding:0 2px 10px">${cats.map((c) => `<button class="chip ${c === cur ? 'active' : ''}" data-cat="${esc(c.key)}">${esc(CAT_PT[c.key] || c.title)}</button>`).join('')}</div>`;
-  const soccer = lg.sport === 'soccer';
+  const soccer = lg.sport === 'soccer' || lg.sport === 'kings';
   const rows = cur.rows.map((r, i) => `<div class="row"><span class="rank">${i + 1}</span><div class="grow"><b>${esc(r.player)}</b>
       <div class="sub" ${r.teamId ? `data-team="${esc(lg.key)}|${esc(r.teamId)}" data-name="${esc(r.team)}" data-logo="${esc(r.teamLogo)}" style="display:flex;align-items:center;gap:6px;cursor:pointer"` : ''}>${r.teamLogo ? logoImg(r.teamLogo, '', 'mini') : ''}${esc(r.team || '')}${r.pos ? ' · ' + esc(r.pos) : ''}</div></div>
       ${soccer ? `<span class="sub" style="text-align:right;margin-right:8px">${r.apps != null ? `${r.apps} J` : ''}${r.goals != null && cur.key !== 'goalsLeaders' ? ` · ${r.goals} G` : ''}${r.assists != null && cur.key !== 'assistsLeaders' ? ` · ${r.assists} A` : ''}</span>` : ''}
@@ -937,7 +944,7 @@ function applyLiveStandings(groups, liveMatches, sport, projectLive) {
       const lv = liveByTeam.get(r.id);
       if (!lv) return { ...r, s: { ...r.s }, _baseRank: baseRank, _delta: 0 };
       const s = { ...r.s };
-      if (sport === 'soccer') {
+      if (sport === 'soccer' || sport === 'kings') {
         const gp = num(s.gamesPlayed) + 1;
         const w = num(s.wins) + (lv.outcome === 'w' ? 1 : 0);
         const t = num(s.ties) + (lv.outcome === 'd' ? 1 : 0);
@@ -973,7 +980,7 @@ function applyLiveStandings(groups, liveMatches, sport, projectLive) {
     });
 
     rows.sort((a, b) => {
-      if (sport === 'soccer') {
+      if (sport === 'soccer' || sport === 'kings') {
         return (num(b.s.points) - num(a.s.points))
           || (num(b.s.wins) - num(a.s.wins))
           || (num(b.s.pointDifferential) - num(a.s.pointDifferential))
@@ -1000,8 +1007,8 @@ function applyLiveStandings(groups, liveMatches, sport, projectLive) {
 function standingsHTML(groups, hlIds = [], lg, opts = {}) {
   const sport = lg?.sport || ui.detail?.match.sport || 'soccer';
   const { groups: viewGroups, liveByTeam } = applyLiveStandings(groups, opts.liveMatches || [], sport, !!opts.projectLive);
-  const cols = sport === 'soccer'
-    ? [['gamesPlayed', 'J'], ['wins', 'V'], ['ties', 'E'], ['losses', 'D'], ['pointDifferential', 'SG'], ['points', 'P', 'pts']]
+  const cols = (sport === 'soccer' || sport === 'kings')
+    ? [['gamesPlayed', 'J'], ['wins', 'V'], ['ties', sport === 'kings' ? 'VP' : 'E'], ['losses', 'D'], ['pointDifferential', 'SG'], ['points', 'P', 'pts']]
     : sport === 'basketball'
       ? [['wins', 'V'], ['losses', 'D'], ['winPercent', '%'], ['gamesBehind', 'GB'], ['streak', 'Seq']]
       : [['wins', 'V'], ['losses', 'D'], ['ties', 'E'], ['winPercent', '%'], ['pointDifferential', 'Saldo']];
@@ -1070,6 +1077,7 @@ function exportICS(list) {
 function viewAjustes() {
   const groups = [
     ['Futebol', LEAGUES.filter((l) => l.sport === 'soccer')],
+    ['Kings League', LEAGUES.filter((l) => l.sport === 'kings')],
     ['Esportes americanos', LEAGUES.filter((l) => l.sport === 'basketball' || l.sport === 'football')],
     ['E-sports', LEAGUES.filter((l) => l.sport === 'esports')],
   ];
@@ -1085,7 +1093,7 @@ function viewAjustes() {
   <div class="subhead" style="margin:14px 16px 8px">Nível dos torneios de e-sports</div>
   <div class="card"><div class="row" style="flex-wrap:wrap;gap:8px">${TIERS.map((t) => `<button class="chip ${store.tiers.includes(t) ? 'active' : ''}" data-tier="${t}">Tier ${t.toUpperCase()}</button>`).join('')}</div>
   <div class="row"><div class="sub">S = maiores eventos (Majors, Masters). Ative B/C para ver ligas menores.</div></div></div>
-  <p class="hint" style="margin-top:16px">Dados: ESPN (futebol, NBA, NFL) e PandaScore (CS2, Valorant). Uso pessoal.</p>`;
+  <p class="hint" style="margin-top:16px">Dados: ESPN (futebol, NBA, NFL), Kings League (kingsleague.pro) e PandaScore (CS2, Valorant). Uso pessoal.</p>`;
 }
 
 let teamCache = {};
@@ -1096,7 +1104,7 @@ async function showTeamResults() {
   if (!lg) return;
   try {
     let teams;
-    if (lg.src === 'espn') {
+    if (lg.src !== 'ps') {
       teams = teamCache[lg.key] ||= await api.espnTeams(lg);
       teams = teams.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.short || '').toLowerCase().includes(q));
     } else {
@@ -1105,7 +1113,7 @@ async function showTeamResults() {
     }
     const sport = lg.sport;
     box.innerHTML = teams.slice(0, 40).map((t) => {
-      const k = lg.src === 'espn' ? `espn:${sport}:${t.id}` : `ps:${lg.game}:${t.id}`;
+      const k = lg.src !== 'ps' ? `espn:${sport}:${t.id}` : `ps:${lg.game}:${t.id}`;
       const on = !!store.favs[k];
       return `<div class="row" style="padding:8px 2px">${logoImg(t.logo, t.short)}<div class="grow">${esc(t.name)}</div><button class="star ${on ? 'on' : ''}" data-addfav="${esc(t.id)}" data-name="${esc(t.name)}" data-logo="${esc(t.logo)}">${on ? '★' : '☆'}</button></div>`;
     }).join('') || '<div class="sub" style="padding:8px 2px">Nenhum time encontrado.</div>';
